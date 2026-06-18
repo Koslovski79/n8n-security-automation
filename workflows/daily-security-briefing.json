@@ -1,0 +1,266 @@
+{
+  "id": "23f86935-f12e-4a6e-b15b-f01f7863c98c",
+  "name": "Daily Security Briefing v2",
+  "nodes": [
+    {
+      "id": "60a53629-4ec6-402b-ba0d-f46b7149071f",
+      "name": "Daily Trigger (8AM SAST)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        250,
+        300
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 24
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a89aed30-cfe5-4e64-98b3-883a4472a02f",
+      "name": "Define Feed List",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        450,
+        300
+      ],
+      "parameters": {
+        "jsCode": "return [\\n  { feed_name: 'HackerOne Disclosed', url: 'https://hackerone.com/hacktivity/rss?filter=type:disclosed' },\\n  { feed_name: 'PortSwigger Research', url: 'https://portswigger.net/research/rss' },\\n  { feed_name: 'NVD Recent', url: 'https://nvd.nist.gov/feeds/xml/cve/misc/nvd-rss.xml' },\\n  { feed_name: 'BugTraq', url: 'http://seclists.org/rss/bugtraq.rss' },\\n  { feed_name: 'Krebs on Security', url: 'https://krebsonsecurity.com/feed/' }\\n];"
+      }
+    },
+    {
+      "id": "d0c13a46-42e0-4566-bbd5-a70d5cd14ea2",
+      "name": "Fetch RSS Feed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        650,
+        300
+      ],
+      "parameters": {
+        "url": "={{$json.url}}",
+        "sendBody": false,
+        "options": {
+          "ignoreHttpStatusErrors": true
+        }
+      }
+    },
+    {
+      "id": "1ea41bbc-17b2-499e-8e36-02679298ec26",
+      "name": "Feed OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        850,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "id": "aa3a9ac0-9a4d-4eb1-b4fe-ceb91fc6a4e4",
+              "leftValue": "={{ $json.statusCode }}",
+              "operator": {
+                "type": "number",
+                "operation": "eq"
+              },
+              "rightValue": "200"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "e80a7e93-110b-4108-91e8-f868e9d9912b",
+      "name": "Parse RSS Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1050,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const xml = String($json);\nconst items = [];\nconst re = /<item>([\\s\\S]*?)<\\/item>/gi;\nlet m;\nwhile ((m = re.exec(xml)) !== null && items.length < 5) {\n  const x = m[1];\n  const title = (x.match(/<title><![CDATA\\[(.*?)\\]\\]><\\/title>/i) || x.match(/<title>(.*?)<\\/title>/i) || [])[1] || 'Untitled';\n  const link = (x.match(/<link>(.*?)<\\/link>/i) || [])[1] || '';\n  const desc = (x.match(/<description><![CDATA\\[(.*?)\\]\\]><\\/description>/i) || x.match(/<description>(.*?)<\\/description>/i) || [])[1] || '';\n  const pubDate = (x.match(/<pubDate>(.*?)<\\/pubDate>/i) || [])[1] || '';\n  items.push({ title: title.trim(), link: link.trim(), description: desc.trim().substring(0,500), pubDate: pubDate.trim() });\n}\nreturn items;"
+      }
+    },
+    {
+      "id": "f6e3f57b-6fc5-4979-a088-ce506d17fdc8",
+      "name": "Collect Items",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2,
+      "position": [
+        1250,
+        300
+      ],
+      "parameters": {
+        "mode": "append"
+      }
+    },
+    {
+      "id": "ae1518f3-1c32-4439-8307-ef48e0d5c4d9",
+      "name": "Combine All Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1450,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const all = [];\nfor (const item of $input.all()) {\n  if (Array.isArray(item.json)) all.push(...item.json);\n  else if (item.json?.title) all.push(item.json);\n}\nreturn [{ items: all, total: all.length }];"
+      }
+    },
+    {
+      "id": "87c5d50b-8b31-4f27-b59e-987806c1ad8b",
+      "name": "Ollama Summarize Briefing",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        1650,
+        300
+      ],
+      "parameters": {
+        "options": {},
+        "prompt": "='Summarize these '+$json.total+' security news items. Return ONLY JSON with: headlines, trending_themes, actionable_insights, briefing_text. Items:'+$json.items.map((i,n)=>`${n+1}. ${i.title}`).join('\\n')"
+      },
+      "credentials": {
+        "ollamaApi": {
+          "id": "PLACEHOLDER",
+          "name": "Ollama Local"
+        }
+      }
+    },
+    {
+      "id": "f7bdbad5-404e-4a5f-82ba-2927be4d1a91",
+      "name": "Save Briefing JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1850,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const fs = require('fs');\nconst dt = new Date().toISOString().split('T')[0];\nconst dir = 'C:\\\\Users\\\\camer\\\\.n8n\\\\briefings';\nconst path = dir + '\\\\briefing-' + dt + '.json';\nfs.mkdirSync(dir, {recursive:true});\nfs.writeFileSync(path, JSON.stringify({date: dt, total: $('Combine All Items').item.json.total, summary: $json.response}, null, 2));\nreturn [{saved: true, path: path}];"
+      }
+    },
+    {
+      "id": "b076207f-9496-4ed7-80bd-310021744c8d",
+      "name": "Final Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1850,
+        400
+      ],
+      "parameters": {
+        "jsCode": "return [{ status: 'briefing_generated', total_items: $('Combine All Items').item.json.total, timestamp: new Date().toISOString() }];"
+      }
+    }
+  ],
+  "connections": {
+    "Daily Trigger (8AM SAST)": {
+      "main": [
+        [
+          {
+            "node": "Define Feed List",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Define Feed List": {
+      "main": [
+        [
+          {
+            "node": "Fetch RSS Feed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch RSS Feed": {
+      "main": [
+        [
+          {
+            "node": "Feed OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Feed OK?": {
+      "main": [
+        [
+          {
+            "node": "Parse RSS Items",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Parse RSS Items": {
+      "main": [
+        [
+          {
+            "node": "Collect Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Items": {
+      "main": [
+        [
+          {
+            "node": "Combine All Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine All Items": {
+      "main": [
+        [
+          {
+            "node": "Ollama Summarize Briefing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Summarize Briefing": {
+      "main": [
+        [
+          {
+            "node": "Save Briefing JSON",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Final Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
